@@ -1,0 +1,139 @@
+import sqlite3
+from datetime import datetime
+from kivy.app import App
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.button import Button
+from kivy.uix.textinput import TextInput
+from kivy.uix.label import Label
+from kivy.uix.scrollview import ScrollView
+from kivy.uix.gridlayout import GridLayout
+from reportlab.pdfgen import canvas
+from reportlab.lib.pagesizes import LETTER
+
+class MakeupBusinessApp(App):
+    def build(self):
+        self.init_db()
+        
+        # Main Container
+        self.root_layout = BoxLayout(orientation='vertical', padding=15, spacing=10)
+        
+        # Title
+        self.root_layout.add_widget(Label(
+            text="Client & Booking Manager", 
+            size_hint_y=None, height=50, font_size=22, color=(1, 0.4, 0.7, 1)
+        ))
+
+        # Input Fields
+        self.name_input = TextInput(hint_text="Client Name", multiline=False, size_hint_y=None, height=40)
+        self.service_input = TextInput(hint_text="Service (e.g., Full Glam)", multiline=False, size_hint_y=None, height=40)
+        self.price_input = TextInput(hint_text="Price ($)", multiline=False, input_filter='float', size_hint_y=None, height=40)
+        
+        # NEW: Notes Input Field (Taller to allow multiple lines)
+        self.notes_input = TextInput(hint_text="Client Notes (Skin type, shades, allergies...)", multiline=True, size_hint_y=None, height=80)
+        
+        self.root_layout.add_widget(self.name_input)
+        self.root_layout.add_widget(self.service_input)
+        self.root_layout.add_widget(self.price_input)
+        self.root_layout.add_widget(self.notes_input)
+
+        # Action Button
+        btn_save = Button(text="Book & Generate Invoice", size_hint_y=None, height=50, background_color=(0, 0.6, 0.8, 1))
+        btn_save.bind(on_press=self.process_booking)
+        self.root_layout.add_widget(btn_save)
+
+        # Recent Bookings Display
+        self.root_layout.add_widget(Label(text="Recent Activity", size_hint_y=None, height=30))
+        self.scroll = ScrollView()
+        self.history_list = GridLayout(cols=1, spacing=5, size_hint_y=None)
+        self.history_list.bind(minimum_height=self.history_list.setter('height'))
+        self.scroll.add_widget(self.history_list)
+        self.root_layout.add_widget(self.scroll)
+
+        self.update_history_display()
+        return self.root_layout
+
+    def init_db(self):
+        conn = sqlite3.connect('makeup_business.db')
+        c = conn.cursor()
+        
+        # Create table with notes if it doesn't exist
+        c.execute('''CREATE TABLE IF NOT EXISTS bookings 
+                     (id INTEGER PRIMARY KEY, name TEXT, service TEXT, price REAL, date TEXT, notes TEXT)''')
+        
+        # Automatically upgrade your old database to include the new 'notes' column!
+        try:
+            c.execute("ALTER TABLE bookings ADD COLUMN notes TEXT")
+        except sqlite3.OperationalError:
+            pass # This just means the column already exists, so we safely ignore it.
+            
+        conn.commit()
+        conn.close()
+
+    def process_booking(self, instance):
+        name = self.name_input.text
+        service = self.service_input.text
+        price = self.price_input.text
+        notes = self.notes_input.text
+        date_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+        if name and service and price:
+            # Save to SQLite
+            conn = sqlite3.connect('makeup_business.db')
+            c = conn.cursor()
+            c.execute("INSERT INTO bookings (name, service, price, date, notes) VALUES (?, ?, ?, ?, ?)",
+                      (name, service, float(price), date_str, notes))
+            conn.commit()
+            conn.close()
+
+            # Create PDF
+            self.generate_invoice(name, service, price, notes, date_str)
+
+            # Reset UI
+            self.name_input.text = ""
+            self.service_input.text = ""
+            self.price_input.text = ""
+            self.notes_input.text = ""
+            self.update_history_display()
+
+    def generate_invoice(self, name, service, price, notes, date_str):
+        filename = f"Invoice_{name.replace(' ', '_')}.pdf"
+        c = canvas.Canvas(filename, pagesize=LETTER)
+        
+        c.setFont("Helvetica-Bold", 18)
+        c.drawString(50, 750, "INVOICE - MAKEUP ARTISTRY")
+        
+        c.setFont("Helvetica", 12)
+        c.drawString(50, 725, f"Date: {date_str}")
+        c.drawString(50, 705, f"Client: {name}")
+        c.line(50, 690, 550, 690)
+        
+        c.drawString(50, 660, f"Service: {service}")
+        c.setFont("Helvetica-Bold", 12)
+        c.drawString(450, 660, f"Total: ${price}")
+        
+        # Add the notes to the invoice if they were typed in
+        if notes:
+            c.setFont("Helvetica-Oblique", 10)
+            c.drawString(50, 630, "Artist Notes:")
+            c.setFont("Helvetica", 10)
+            
+            # We grab just the first line of the notes to keep the PDF looking tidy
+            short_notes = notes.split('\n')[0][:80] 
+            c.drawString(50, 615, short_notes)
+
+        c.setFont("Helvetica-Oblique", 10)
+        c.drawString(50, 560, "Thank you for choosing my services!")
+        c.save()
+
+    def update_history_display(self):
+        self.history_list.clear_widgets()
+        conn = sqlite3.connect('makeup_business.db')
+        c = conn.cursor()
+        c.execute("SELECT name, service, price FROM bookings ORDER BY id DESC LIMIT 10")
+        for row in c.fetchall():
+            lbl = Label(text=f"{row[0]} | {row[1]} | ${row[2]}", size_hint_y=None, height=30, font_size=14)
+            self.history_list.add_widget(lbl)
+        conn.close()
+
+if __name__ == '__main__':
+    MakeupBusinessApp().run()
