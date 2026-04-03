@@ -57,6 +57,9 @@
   },
   "dependencies": {
     "@react-native-community/datetimepicker": "^8.4.4",
-    "expo-clipboard": "^8.0.8"
+    "expo-clipboard": "^8.0.8",
+    "expo-file-system": "^55.0.12",
+    "expo-print": "^55.0.9",
+    "expo-sharing": "^55.0.14"
   }
 }
