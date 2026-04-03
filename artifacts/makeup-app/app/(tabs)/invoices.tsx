@@ -6,6 +6,7 @@ import {
   FlatList,
   Modal,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -17,32 +18,48 @@ import { Booking, useBookings } from "@/context/BookingsContext";
 import { useColors } from "@/hooks/useColors";
 
 function formatDate(iso: string) {
+  if (!iso) return "";
   const d = new Date(iso);
   return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 }
 
 function formatTime(iso: string) {
+  if (!iso) return "";
   const d = new Date(iso);
   return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 
+function formatEventDateTime(iso: string) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return (
+    d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" }) +
+    " at " +
+    d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+  );
+}
+
 function generateInvoiceText(booking: Booking): string {
   const line = "─────────────────────────────";
-  return [
-    "✦ INVOICE — MAKEUP ARTISTRY ✦",
+  const rows: string[] = [
+    "✦  INVOICE — MAKEUP ARTISTRY  ✦",
     line,
-    `Date:     ${formatDate(booking.date)}`,
-    `Time:     ${formatTime(booking.date)}`,
+    `Booked:   ${formatDate(booking.date)} at ${formatTime(booking.date)}`,
     `Client:   ${booking.name}`,
+    booking.phone ? `Phone:    ${booking.phone}` : "",
     line,
     `Service:  ${booking.service}`,
+    booking.eventDate ? `Event:    ${formatEventDateTime(booking.eventDate)}` : "",
+    booking.location ? `Location: ${booking.location}` : "",
+    line,
     `Total:    $${booking.price.toFixed(2)}`,
+    booking.advance > 0 ? `Advance:  $${booking.advance.toFixed(2)}` : "",
+    booking.dues > 0 ? `Dues:     $${booking.dues.toFixed(2)}` : "",
     booking.notes ? `\nArtist Notes:\n${booking.notes}` : "",
     line,
-    "Thank you for choosing my services!",
-  ]
-    .filter(Boolean)
-    .join("\n");
+    "Thank you for choosing my services! ✨",
+  ];
+  return rows.filter(Boolean).join("\n");
 }
 
 export default function InvoicesScreen() {
@@ -98,10 +115,24 @@ export default function InvoicesScreen() {
                 <View style={styles.cardInfo}>
                   <Text style={styles.cardName}>{item.name}</Text>
                   <Text style={styles.cardService}>{item.service}</Text>
-                  <Text style={styles.cardDate}>{formatDate(item.date)}</Text>
+                  {item.eventDate ? (
+                    <View style={styles.badgeRow}>
+                      <Feather name="calendar" size={11} color={colors.primary} />
+                      <Text style={styles.eventText}>{formatEventDateTime(item.eventDate)}</Text>
+                    </View>
+                  ) : null}
+                  {item.location ? (
+                    <View style={styles.badgeRow}>
+                      <Feather name="map-pin" size={11} color={colors.mutedForeground} />
+                      <Text style={styles.cardMeta}>{item.location}</Text>
+                    </View>
+                  ) : null}
                 </View>
                 <View style={styles.cardRight}>
                   <Text style={styles.cardPrice}>${item.price.toFixed(2)}</Text>
+                  {item.dues > 0 && (
+                    <Text style={styles.duesTag}>${item.dues.toFixed(0)} due</Text>
+                  )}
                   <TouchableOpacity
                     onPress={() => handleCopy(item)}
                     style={styles.copyBtn}
@@ -135,9 +166,11 @@ export default function InvoicesScreen() {
 
             {selected && (
               <>
-                <View style={styles.invoiceBody}>
-                  <Text style={styles.invoiceText}>{generateInvoiceText(selected)}</Text>
-                </View>
+                <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+                  <View style={styles.invoiceBody}>
+                    <Text style={styles.invoiceText}>{generateInvoiceText(selected)}</Text>
+                  </View>
+                </ScrollView>
 
                 <TouchableOpacity
                   style={styles.copyFullBtn}
@@ -160,10 +193,7 @@ export default function InvoicesScreen() {
 
 function makeStyles(colors: ReturnType<typeof useColors>, insets: ReturnType<typeof useSafeAreaInsets>) {
   return StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: colors.background,
-    },
+    container: { flex: 1, backgroundColor: colors.background },
     center: {
       flex: 1,
       alignItems: "center",
@@ -182,10 +212,7 @@ function makeStyles(colors: ReturnType<typeof useColors>, insets: ReturnType<typ
       color: colors.mutedForeground,
       textAlign: "center",
     },
-    list: {
-      padding: 16,
-      paddingBottom: 100,
-    },
+    list: { padding: 16, paddingBottom: 100 },
     headerText: {
       fontSize: 13,
       fontFamily: "Inter_500Medium",
@@ -205,11 +232,7 @@ function makeStyles(colors: ReturnType<typeof useColors>, insets: ReturnType<typ
       shadowRadius: 4,
       elevation: 1,
     },
-    cardRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 12,
-    },
+    cardRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
     iconWrap: {
       width: 42,
       height: 42,
@@ -229,20 +252,36 @@ function makeStyles(colors: ReturnType<typeof useColors>, insets: ReturnType<typ
       fontFamily: "Inter_400Regular",
       color: colors.mutedForeground,
     },
-    cardDate: {
+    cardMeta: {
       fontSize: 11,
       fontFamily: "Inter_400Regular",
       color: colors.mutedForeground,
-      marginTop: 1,
     },
-    cardRight: {
-      alignItems: "flex-end",
-      gap: 6,
+    badgeRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      marginTop: 3,
     },
+    eventText: {
+      fontSize: 11,
+      fontFamily: "Inter_500Medium",
+      color: colors.primary,
+    },
+    cardRight: { alignItems: "flex-end", gap: 5 },
     cardPrice: {
       fontSize: 16,
       fontFamily: "Inter_700Bold",
       color: colors.primary,
+    },
+    duesTag: {
+      fontSize: 11,
+      fontFamily: "Inter_500Medium",
+      color: "#e65100",
+      backgroundColor: "#fff3e0",
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 6,
     },
     copyBtn: { padding: 4 },
     modalOverlay: {
@@ -256,7 +295,6 @@ function makeStyles(colors: ReturnType<typeof useColors>, insets: ReturnType<typ
       borderTopRightRadius: 24,
       paddingHorizontal: 20,
       paddingBottom: 40,
-      maxHeight: "80%",
     },
     modalHandle: {
       width: 40,
