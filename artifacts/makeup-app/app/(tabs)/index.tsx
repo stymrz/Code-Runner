@@ -117,80 +117,6 @@ function AutocompleteDropdown({
   );
 }
 
-// ─── Web-safe date/time inputs ────────────────────────────────────────────────
-
-function WebDateInput({
-  value,
-  onChange,
-  colors,
-}: {
-  value: Date | null;
-  onChange: (d: Date) => void;
-  colors: ReturnType<typeof useColors>;
-}) {
-  const dateStr = value
-    ? value.toISOString().slice(0, 10)
-    : "";
-  const timeStr = value
-    ? value.toTimeString().slice(0, 5)
-    : "";
-
-  const handleDate = (text: string) => {
-    const base = value ?? new Date();
-    const [y, m, d] = text.split("-").map(Number);
-    if (!isNaN(y) && !isNaN(m) && !isNaN(d)) {
-      const next = new Date(base);
-      next.setFullYear(y, m - 1, d);
-      onChange(next);
-    }
-  };
-
-  const handleTime = (text: string) => {
-    const base = value ?? new Date();
-    const [h, min] = text.split(":").map(Number);
-    if (!isNaN(h) && !isNaN(min)) {
-      const next = new Date(base);
-      next.setHours(h, min);
-      onChange(next);
-    }
-  };
-
-  const inputStyle = {
-    flex: 1,
-    backgroundColor: colors.input,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14 as const,
-    fontFamily: "Inter_400Regular",
-    color: colors.foreground,
-    borderWidth: 1,
-    borderColor: colors.border,
-  };
-
-  return (
-    <View style={{ flexDirection: "row", gap: 8, marginBottom: 14 }}>
-      <TextInput
-        style={inputStyle}
-        value={dateStr}
-        onChangeText={handleDate}
-        placeholder="YYYY-MM-DD"
-        placeholderTextColor={colors.mutedForeground}
-        maxLength={10}
-      />
-      <TextInput
-        style={inputStyle}
-        value={timeStr}
-        onChangeText={handleTime}
-        placeholder="HH:MM"
-        placeholderTextColor={colors.mutedForeground}
-        maxLength={5}
-        keyboardType="numeric"
-      />
-    </View>
-  );
-}
-
 // ─── Service entry row ────────────────────────────────────────────────────────
 
 function ServiceRow({
@@ -391,6 +317,15 @@ export default function BookingsScreen() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   };
 
+  // Formatted for the datetime-local input (web)
+  const webDateValue = eventDate ? eventDate.toISOString().slice(0, 16) : "";
+
+  const handleWebDateChange = (val: string) => {
+    if (!val) { setEventDate(null); return; }
+    const d = new Date(val);
+    if (!isNaN(d.getTime())) setEventDate(d);
+  };
+
   // Date picker (native)
   const openDatePicker = () => {
     setTempDate(eventDate ?? new Date());
@@ -567,7 +502,14 @@ export default function BookingsScreen() {
           {/* Event Date & Time */}
           <Text style={styles.label}>Event Date & Time</Text>
           {isWeb ? (
-            <WebDateInput value={eventDate} onChange={setEventDate} colors={colors} />
+            <TextInput
+              style={styles.input}
+              // @ts-ignore — datetime-local is a valid HTML input type on web
+              type="datetime-local"
+              value={webDateValue}
+              onChangeText={handleWebDateChange}
+              placeholderTextColor={colors.mutedForeground}
+            />
           ) : (
             <TouchableOpacity style={[styles.input, styles.dateField]} onPress={openDatePicker} activeOpacity={0.7}>
               <Feather name="calendar" size={16} color={eventDate ? colors.primary : colors.mutedForeground} />
