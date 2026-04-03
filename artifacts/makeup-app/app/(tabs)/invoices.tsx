@@ -1,5 +1,7 @@
 import { Feather } from "@expo/vector-icons";
+import { Asset } from "expo-asset";
 import * as Clipboard from "expo-clipboard";
+import * as FileSystem from "expo-file-system";
 import * as Haptics from "expo-haptics";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
@@ -20,28 +22,27 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Booking, useBookings } from "@/context/BookingsContext";
 import { useColors } from "@/hooks/useColors";
-import { generateInvoiceHtml } from "@/utils/invoicePdf";
+import { generateInvoiceHtml, generateInvoiceText } from "@/utils/invoicePdf";
 
 const STUDIO_NAME = "NJ Makeup Studio & Academy";
-const STUDIO_PHONE = "8709005014";
-const DISCLAIMER =
-  "Please note: The rates listed above are part of a customized promotional bundle and are exclusive to this booking. Individual service prices may vary when booked separately.";
+const STUDIO_PHONE = "+91 8709005014";
 
-function formatDate(iso: string) {
-  if (!iso) return "";
-  return new Date(iso).toLocaleDateString("en-IN", {
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-  });
-}
-
-function formatTime(iso: string) {
-  if (!iso) return "";
-  return new Date(iso).toLocaleTimeString("en-IN", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+// Load studio logo as base64 for embedding in PDF
+async function getLogoBase64(): Promise<string | undefined> {
+  try {
+    const asset = Asset.fromModule(require("@/assets/images/studio-logo.jpg"));
+    await asset.downloadAsync();
+    const uri = asset.localUri ?? asset.uri;
+    if (!uri) return undefined;
+    // On web, just return the URI directly (HTML img can handle it)
+    if (Platform.OS === "web") return uri;
+    const b64 = await FileSystem.readAsStringAsync(uri, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    return `data:image/jpeg;base64,${b64}`;
+  } catch {
+    return undefined;
+  }
 }
 
 function formatEventDateTime(iso: string) {
@@ -52,48 +53,6 @@ function formatEventDateTime(iso: string) {
     " at " +
     d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })
   );
-}
-
-function generateInvoiceText(booking: Booking): string {
-  const line = "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━";
-  const thin = "───────────────────────────────";
-
-  const invNum = `INV-${booking.id.slice(-6).toUpperCase()}`;
-  const serviceLines = booking.services
-    .filter((s) => s.service)
-    .map((s, i) => {
-      const member = s.memberName || booking.name;
-      return `  ${i + 1}. ${member} — ${s.service}\n     ₹${s.price.toFixed(2)}`;
-    });
-
-  const rows: string[] = [
-    line,
-    `  ${STUDIO_NAME}`,
-    `  📞 ${STUDIO_PHONE}`,
-    line,
-    `  Invoice No: ${invNum}`,
-    `  Date: ${formatDate(booking.date)} · ${formatTime(booking.date)}`,
-    thin,
-    `  Client:   ${booking.name}`,
-    booking.phone ? `  Phone:    ${booking.phone}` : "",
-    thin,
-    booking.eventDate ? `  Event:    ${formatEventDateTime(booking.eventDate)}` : "",
-    booking.location ? `  Location: ${booking.location}` : "",
-    (booking.eventDate || booking.location) ? thin : "",
-    "  SERVICES",
-    ...serviceLines,
-    thin,
-    `  Total:    ₹${booking.price.toFixed(2)}`,
-    booking.advance > 0 ? `  Advance:  ₹${booking.advance.toFixed(2)}` : "",
-    booking.dues > 0 ? `  Due:      ₹${booking.dues.toFixed(2)}` : `  Status:   ✓ Paid in Full`,
-    booking.notes ? `${thin}\n  Notes: ${booking.notes}` : "",
-    line,
-    `  ${DISCLAIMER}`,
-    thin,
-    "  Thank you for choosing us! 💖",
-    line,
-  ];
-  return rows.filter((r) => r !== "").join("\n");
 }
 
 export default function InvoicesScreen() {
@@ -116,21 +75,20 @@ export default function InvoicesScreen() {
   };
 
   const handleExportPDF = async (booking: Booking) => {
-    if (isWeb) {
-      // On web: open a new tab with the HTML invoice (browser can print/save as PDF)
-      const html = generateInvoiceHtml(booking);
-      const blob = new Blob([html], { type: "text/html" });
-      const url = URL.createObjectURL(blob);
-      // @ts-ignore
-      window.open(url, "_blank");
-      return;
-    }
-
     setPdfLoading(true);
     try {
-      const html = generateInvoiceHtml(booking);
-      const { uri } = await Print.printToFileAsync({ html, base64: false });
+      const logoBase64 = await getLogoBase64();
+      const html = generateInvoiceHtml(booking, logoBase64);
 
+      if (isWeb) {
+        const blob = new Blob([html], { type: "text/html" });
+        const url = URL.createObjectURL(blob);
+        // @ts-ignore
+        window.open(url, "_blank");
+        return;
+      }
+
+      const { uri } = await Print.printToFileAsync({ html, base64: false });
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
         await Sharing.shareAsync(uri, {
@@ -142,7 +100,7 @@ export default function InvoicesScreen() {
         Alert.alert("PDF Saved", `Invoice saved to:\n${uri}`);
       }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    } catch (e) {
+    } catch {
       Alert.alert("Error", "Could not generate PDF. Please try again.");
     } finally {
       setPdfLoading(false);
@@ -174,7 +132,7 @@ export default function InvoicesScreen() {
               <View style={styles.studioLogoBubble}>
                 <Text style={styles.studioLogoText}>NJ</Text>
               </View>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={styles.studioName}>{STUDIO_NAME}</Text>
                 <Text style={styles.studioPhone}>📞 {STUDIO_PHONE}</Text>
               </View>
@@ -199,7 +157,7 @@ export default function InvoicesScreen() {
                     <Text style={styles.cardName}>{item.name}</Text>
                     <Text style={styles.cardService} numberOfLines={2}>{servicesSummary}</Text>
                     {item.services.length > 1 && (
-                      <Text style={styles.memberCount}>{item.services.length} people</Text>
+                      <Text style={styles.memberCount}>{item.services.length} services</Text>
                     )}
                     {item.eventDate ? (
                       <View style={styles.badgeRow}>
@@ -215,19 +173,26 @@ export default function InvoicesScreen() {
                     ) : null}
                   </View>
                   <View style={styles.cardRight}>
-                    <Text style={styles.cardPrice}>₹{item.price.toFixed(0)}</Text>
+                    <Text style={styles.cardPrice}>₹{item.price.toLocaleString("en-IN")}</Text>
                     {item.dues > 0 ? (
-                      <Text style={styles.duesTag}>₹{item.dues.toFixed(0)} due</Text>
+                      <Text style={styles.duesTag}>₹{item.dues.toLocaleString("en-IN")} due</Text>
                     ) : (
                       <Text style={styles.paidTag}>Paid ✓</Text>
                     )}
-                    <TouchableOpacity
-                      onPress={() => handleCopy(item)}
-                      style={styles.actionBtn}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    >
-                      <Feather name="copy" size={14} color={colors.mutedForeground} />
-                    </TouchableOpacity>
+                    <View style={styles.actionIcons}>
+                      <TouchableOpacity
+                        onPress={() => handleCopy(item)}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Feather name="copy" size={14} color={colors.mutedForeground} />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => handleExportPDF(item)}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Feather name="download" size={14} color={colors.primary} />
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 </View>
               </TouchableOpacity>
@@ -247,7 +212,7 @@ export default function InvoicesScreen() {
           <View style={styles.modalSheet}>
             <View style={styles.modalHandle} />
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Invoice</Text>
+              <Text style={styles.modalTitle}>Tax Invoice</Text>
               <TouchableOpacity onPress={() => setSelected(null)}>
                 <Feather name="x" size={22} color={colors.mutedForeground} />
               </TouchableOpacity>
@@ -261,7 +226,6 @@ export default function InvoicesScreen() {
                   </View>
                 </ScrollView>
 
-                {/* Action buttons */}
                 <View style={styles.actionRow}>
                   <TouchableOpacity
                     style={styles.copyBtn}
@@ -269,9 +233,7 @@ export default function InvoicesScreen() {
                     activeOpacity={0.8}
                   >
                     <Feather name={copied ? "check" : "copy"} size={16} color={colors.primary} />
-                    <Text style={styles.copyBtnText}>
-                      {copied ? "Copied!" : "Copy Text"}
-                    </Text>
+                    <Text style={styles.copyBtnText}>{copied ? "Copied!" : "Copy Text"}</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -286,7 +248,7 @@ export default function InvoicesScreen() {
                       <>
                         <Feather name="download" size={16} color="#fff" />
                         <Text style={styles.pdfBtnText}>
-                          {isWeb ? "Open as PDF" : "Export PDF"}
+                          {isWeb ? "Open PDF" : "Export PDF"}
                         </Text>
                       </>
                     )}
@@ -324,34 +286,19 @@ function makeStyles(colors: ReturnType<typeof useColors>, insets: ReturnType<typ
       gap: 14,
     },
     studioLogoBubble: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
+      width: 46, height: 46, borderRadius: 23,
       backgroundColor: "rgba(255,255,255,0.2)",
-      borderWidth: 2,
-      borderColor: "rgba(255,255,255,0.4)",
-      alignItems: "center",
-      justifyContent: "center",
+      borderWidth: 2, borderColor: "rgba(255,255,255,0.4)",
+      alignItems: "center", justifyContent: "center",
     },
-    studioLogoText: {
-      fontSize: 18,
-      fontFamily: "Inter_700Bold",
-      color: "#fff",
-    },
-    studioName: {
-      fontSize: 15,
-      fontFamily: "Inter_700Bold",
-      color: "#fff",
-    },
+    studioLogoText: { fontSize: 17, fontFamily: "Inter_700Bold", color: "#fff" },
+    studioName: { fontSize: 14, fontFamily: "Inter_700Bold", color: "#fff" },
     studioPhone: {
-      fontSize: 12,
-      fontFamily: "Inter_400Regular",
-      color: "rgba(255,255,255,0.85)",
-      marginTop: 2,
+      fontSize: 12, fontFamily: "Inter_400Regular",
+      color: "rgba(255,255,255,0.85)", marginTop: 2,
     },
     card: {
-      backgroundColor: colors.card,
-      borderRadius: 16, padding: 14, marginBottom: 10,
+      backgroundColor: colors.card, borderRadius: 16, padding: 14, marginBottom: 10,
       shadowColor: "#000", shadowOffset: { width: 0, height: 1 },
       shadowOpacity: 0.05, shadowRadius: 4, elevation: 1,
     },
@@ -367,8 +314,8 @@ function makeStyles(colors: ReturnType<typeof useColors>, insets: ReturnType<typ
     cardMeta: { fontSize: 11, fontFamily: "Inter_400Regular", color: colors.mutedForeground },
     badgeRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 3 },
     eventText: { fontSize: 11, fontFamily: "Inter_500Medium", color: colors.primary },
-    cardRight: { alignItems: "flex-end", gap: 4 },
-    cardPrice: { fontSize: 16, fontFamily: "Inter_700Bold", color: colors.primary },
+    cardRight: { alignItems: "flex-end", gap: 4, minWidth: 80 },
+    cardPrice: { fontSize: 15, fontFamily: "Inter_700Bold", color: colors.primary },
     duesTag: {
       fontSize: 10, fontFamily: "Inter_500Medium", color: "#e65100",
       backgroundColor: "#fff3e0", paddingHorizontal: 5, paddingVertical: 2, borderRadius: 5,
@@ -377,7 +324,7 @@ function makeStyles(colors: ReturnType<typeof useColors>, insets: ReturnType<typ
       fontSize: 10, fontFamily: "Inter_500Medium", color: "#2e7d32",
       backgroundColor: "#e8f5e9", paddingHorizontal: 5, paddingVertical: 2, borderRadius: 5,
     },
-    actionBtn: { padding: 4 },
+    actionIcons: { flexDirection: "row", gap: 12, marginTop: 4 },
     modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "flex-end" },
     modalSheet: {
       backgroundColor: colors.background,
@@ -393,9 +340,7 @@ function makeStyles(colors: ReturnType<typeof useColors>, insets: ReturnType<typ
       alignItems: "center", marginBottom: 14,
     },
     modalTitle: { fontSize: 20, fontFamily: "Inter_700Bold", color: colors.foreground },
-    invoiceBody: {
-      backgroundColor: colors.card, borderRadius: 14, padding: 14, marginBottom: 14,
-    },
+    invoiceBody: { backgroundColor: colors.card, borderRadius: 14, padding: 14, marginBottom: 14 },
     invoiceText: {
       fontSize: 11, fontFamily: "Inter_400Regular",
       color: colors.foreground, lineHeight: 19,
@@ -404,8 +349,7 @@ function makeStyles(colors: ReturnType<typeof useColors>, insets: ReturnType<typ
     copyBtn: {
       flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center",
       gap: 7, paddingVertical: 13, borderRadius: 14,
-      borderWidth: 1.5, borderColor: colors.primary,
-      backgroundColor: colors.secondary,
+      borderWidth: 1.5, borderColor: colors.primary, backgroundColor: colors.secondary,
     },
     copyBtnText: { color: colors.primary, fontSize: 14, fontFamily: "Inter_600SemiBold" },
     pdfBtn: {
