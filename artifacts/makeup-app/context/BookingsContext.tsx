@@ -1,11 +1,17 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 
+export interface ServiceEntry {
+  memberName: string;
+  service: string;
+  price: number;
+}
+
 export interface Booking {
   id: string;
   name: string;
   phone: string;
-  service: string;
+  services: ServiceEntry[];
   price: number;
   advance: number;
   dues: number;
@@ -13,6 +19,8 @@ export interface Booking {
   eventDate: string;
   notes: string;
   date: string;
+  // legacy compat
+  service?: string;
 }
 
 export interface ClientProfile {
@@ -25,15 +33,22 @@ interface BookingsContextType {
   bookings: Booking[];
   addBooking: (booking: Omit<Booking, "id" | "date">) => Promise<Booking>;
   deleteBooking: (id: string) => Promise<void>;
-  getClientByName: (name: string) => ClientProfile | null;
-  getClientByPhone: (phone: string) => ClientProfile | null;
   clientProfiles: ClientProfile[];
   loading: boolean;
 }
 
 const BookingsContext = createContext<BookingsContextType | null>(null);
+const STORAGE_KEY = "@makeup_bookings_v2";
 
-const STORAGE_KEY = "@makeup_bookings";
+function migrateBooking(b: Booking): Booking {
+  if (!b.services || b.services.length === 0) {
+    return {
+      ...b,
+      services: [{ memberName: "", service: b.service ?? "", price: b.price ?? 0 }],
+    };
+  }
+  return b;
+}
 
 export function BookingsProvider({ children }: { children: React.ReactNode }) {
   const [bookings, setBookings] = useState<Booking[]>([]);
@@ -42,8 +57,19 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     (async () => {
       try {
-        const stored = await AsyncStorage.getItem(STORAGE_KEY);
-        if (stored) setBookings(JSON.parse(stored));
+        // Try new key first, then migrate from old key
+        let stored = await AsyncStorage.getItem(STORAGE_KEY);
+        if (!stored) {
+          const old = await AsyncStorage.getItem("@makeup_bookings");
+          if (old) {
+            const parsed: Booking[] = JSON.parse(old);
+            const migrated = parsed.map(migrateBooking);
+            await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+            setBookings(migrated);
+            return;
+          }
+        }
+        if (stored) setBookings(JSON.parse(stored).map(migrateBooking));
       } catch (e) {
         // ignore
       } finally {
@@ -80,7 +106,6 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
     [bookings, persist]
   );
 
-  // Build unique client profiles from booking history (most recent data wins)
   const clientProfiles: ClientProfile[] = React.useMemo(() => {
     const map = new Map<string, ClientProfile>();
     const sorted = [...bookings].sort((a, b) => a.date.localeCompare(b.date));
@@ -91,29 +116,8 @@ export function BookingsProvider({ children }: { children: React.ReactNode }) {
     return Array.from(map.values());
   }, [bookings]);
 
-  const getClientByName = useCallback(
-    (name: string): ClientProfile | null => {
-      const key = name.toLowerCase().trim();
-      return clientProfiles.find((c) => c.name.toLowerCase().trim() === key) ?? null;
-    },
-    [clientProfiles]
-  );
-
-  const getClientByPhone = useCallback(
-    (phone: string): ClientProfile | null => {
-      const cleaned = phone.replace(/\D/g, "");
-      if (cleaned.length < 4) return null;
-      return (
-        clientProfiles.find((c) => c.phone.replace(/\D/g, "").includes(cleaned)) ?? null
-      );
-    },
-    [clientProfiles]
-  );
-
   return (
-    <BookingsContext.Provider
-      value={{ bookings, addBooking, deleteBooking, getClientByName, getClientByPhone, clientProfiles, loading }}
-    >
+    <BookingsContext.Provider value={{ bookings, addBooking, deleteBooking, clientProfiles, loading }}>
       {children}
     </BookingsContext.Provider>
   );
